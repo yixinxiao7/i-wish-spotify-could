@@ -19,17 +19,18 @@ import {
 } from "./dialog"
 
 import {
-	POST_PLAYLISTS_ADD_SONG_ENDPOINT,
-	PUT_START_PLAYBACK_ENDPOINT,
-	PUT_STOP_PLAYBACK_ENDPOINT
+	POST_PLAYLISTS_ADD_SONG_ENDPOINT
 } from '@/utils/config';
 
 import { Button } from "./button"
 
 import { PlaylistList } from "./playlist-list"
 
+import { PlaybackScrubber } from "./playback-scrubber"
+
 import { PlaylistsContext } from '@/components/playlists-provider';
 import { useToast } from '@/components/toast-provider';
+import { useSongPlayback } from '@/hooks/use-song-playback';
 
 import { Playlist } from '@/types/spotify';
 
@@ -144,56 +145,14 @@ export const SongCard: React.FC<SongProps> = React.memo(({
 		});
 	}
 
-	const [isPlaying, setIsPlaying] = useState(false);
-	const [playbackLoading, setPlaybackLoading] = useState(false);
-
-	// The backend explains why playback failed (no device, no Premium, ...) in
-	// `detail`; use it when present, otherwise the generic copy.
-	const playbackFailureMessage = async (response: Response, fallback: string) => {
-		try {
-			const body = await response.json();
-			return typeof body?.detail === 'string' ? body.detail : fallback;
-		} catch {
-			return fallback;
-		}
-	};
-
-	const handlePlaybackToggle = async () => {
-		setPlaybackLoading(true);
-		try {
-			if (!isPlaying) {
-				const response = await fetch(PUT_START_PLAYBACK_ENDPOINT, {
-					method: 'PUT',
-					headers: {
-						'Content-Type': 'application/json',
-					},
-					body: JSON.stringify({ songId: id }),
-				});
-				if (response.ok) {
-					setIsPlaying(true);
-				} else {
-					showToast(await playbackFailureMessage(response, 'Failed to start playback.'), 'error');
-				}
-			} else {
-				const response = await fetch(PUT_STOP_PLAYBACK_ENDPOINT, {
-					method: 'PUT',
-					headers: {
-						'Content-Type': 'application/json',
-					},
-					body: JSON.stringify({ songId: id }),
-				});
-				if (response.ok) {
-					setIsPlaying(false);
-				} else {
-					showToast(await playbackFailureMessage(response, 'Failed to stop playback.'), 'error');
-				}
-			}
-		} catch {
-			showToast('An error occurred while toggling playback.', 'error');
-		} finally {
-			setPlaybackLoading(false);
-		}
-	};
+	const {
+		isPlaying,
+		loading: playbackLoading,
+		durationMs,
+		toggle,
+		seek,
+		getPosition
+	} = useSongPlayback(id);
 
 	return (
 		<li className={`w-full list-none ${className}`}>
@@ -228,7 +187,7 @@ export const SongCard: React.FC<SongProps> = React.memo(({
 								<Button
 									size="icon"
 									variant="ghost"
-									onClick={handlePlaybackToggle}
+									onClick={toggle}
 									disabled={playbackLoading}
 									aria-label={isPlaying ? "Pause" : "Play"}
 									className="absolute bottom-1 right-1 z-10 h-8 w-8 rounded-full bg-black/50 p-0 text-white opacity-60 shadow-md before:absolute before:-inset-1.5 before:content-[''] transition-opacity duration-200 hover:bg-black/60 hover:text-white hover:opacity-100 focus-visible:opacity-100 group-hover:opacity-100"
@@ -317,6 +276,17 @@ export const SongCard: React.FC<SongProps> = React.memo(({
 							)}
 						</div>
 					</div>
+					{durationMs !== null && (
+						<div className="-mb-2 sm:mb-0">
+							<PlaybackScrubber
+								songName={name}
+								durationMs={durationMs}
+								isPlaying={isPlaying}
+								getPosition={getPosition}
+								onSeek={seek}
+							/>
+						</div>
+					)}
 				</CardHeader>
 			</Card>
 		</li>

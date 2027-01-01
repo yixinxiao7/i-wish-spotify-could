@@ -78,7 +78,7 @@ App runs at `http://localhost:3000`.
 
 1. **Log in** — Spotify OAuth 2.0 authorization code flow. The backend exchanges the code for a token and stores it server-side. Tokens are automatically refreshed when they expire.
 2. **Organize** — Navigate to `/organize`. On first load the app fetches all your liked songs and all songs already in your playlists, computes the difference, and caches the result locally. This first fetch may take a moment.
-3. **Preview** — Click the play button on any song card to start playback on your active Spotify device.
+3. **Preview** — Click the play button on any song card to start playback on your active Spotify device, then drag the progress bar to skip around in the song.
 4. **Categorize** — Select one or more of your playlists and confirm. The song is added to those playlists and removed from the queue.
 
 ---

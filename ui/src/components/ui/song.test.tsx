@@ -470,4 +470,64 @@ describe("SongCard", () => {
     expect(screen.getByRole("button", { name: "Add Song Name" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Remove Song Name" })).toBeInTheDocument();
   });
+
+  describe("scrubber", () => {
+    const started = { ok: true, json: async () => ({ trackId: "t1", durationMs: 200_000 }) };
+    const card = (id: string, name: string) => (
+      <SongCard id={id} name={name} artists="Artist" album="Album" onRefresh={jest.fn()} />
+    );
+
+    it("is absent before the first play and when the duration is unknown", async () => {
+      (global.fetch as jest.Mock).mockResolvedValue({ ok: true });
+      renderSong(card("song-1", "Song Name"));
+      expect(screen.queryByRole("slider")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Play" }));
+      expect(await screen.findByRole("button", { name: "Pause" })).toBeEnabled();
+      expect(screen.queryByRole("slider")).not.toBeInTheDocument();
+    });
+
+    it("appears once playing and stays after pausing", async () => {
+      (global.fetch as jest.Mock).mockResolvedValue(started);
+      renderSong(card("song-1", "Song Name"));
+      fireEvent.click(screen.getByRole("button", { name: "Play" }));
+      expect(
+        await screen.findByRole("slider", { name: "Seek in Song Name" })
+      ).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+      expect(await screen.findByRole("button", { name: "Play" })).toBeInTheDocument();
+      expect(screen.getByRole("slider")).toBeInTheDocument();
+    });
+
+    it("carries a paused scrub into the next play", async () => {
+      (global.fetch as jest.Mock).mockResolvedValue(started);
+      renderSong(card("song-1", "Song Name"));
+      fireEvent.click(screen.getByRole("button", { name: "Play" }));
+      await screen.findByRole("slider");
+      fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+      await screen.findByRole("button", { name: "Play" });
+      const slider = screen.getByRole("slider");
+      fireEvent.input(slider, { target: { value: "90" } });
+      fireEvent.pointerUp(slider);
+      fireEvent.click(screen.getByRole("button", { name: "Play" }));
+      await screen.findByRole("button", { name: "Pause" });
+      const last = (global.fetch as jest.Mock).mock.calls.at(-1)!;
+      expect(JSON.parse(last[1].body)).toEqual({ songId: "song-1", positionMs: 90_000 });
+    });
+
+    it("pauses the first card when a second one starts", async () => {
+      (global.fetch as jest.Mock).mockResolvedValue(started);
+      renderSong(
+        <ul>
+          {card("song-1", "One")}
+          {card("song-2", "Two")}
+        </ul>
+      );
+      fireEvent.click(screen.getAllByRole("button", { name: "Play" })[0]);
+      await screen.findByRole("slider", { name: "Seek in One" });
+      fireEvent.click(screen.getByRole("button", { name: "Play" }));
+      await screen.findByRole("slider", { name: "Seek in Two" });
+      expect(screen.getAllByRole("button", { name: "Pause" })).toHaveLength(1);
+      expect(screen.getAllByRole("slider")).toHaveLength(2);
+    });
+  });
 });

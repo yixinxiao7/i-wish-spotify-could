@@ -30,6 +30,9 @@ def spotify(monkeypatch):
     state.track_status = 200
     state.track = {"uri": "spotify:track:song-1", "album": {"uri": "spotify:album:alb-1"}}
     state.put_response = DummyResponse(204)
+    state.current = [DummyResponse(200, {"item": {"id": "song-1"}})]
+    state.sleeps = []
+    monkeypatch.setattr(playback_services.time, "sleep", state.sleeps.append)
     monkeypatch.setattr(
         playback_services,
         "get_granted_scopes",
@@ -40,6 +43,9 @@ def spotify(monkeypatch):
         state.gets.append((url, kwargs))
         if "/tracks/" in url:
             return DummyResponse(state.track_status, state.track)
+        if url.endswith("/currently-playing"):
+            # Serve each queued player state once, then repeat the last.
+            return state.current.pop(0) if len(state.current) > 1 else state.current[0]
         return DummyResponse(state.devices_status, {"devices": state.devices})
 
     def fake_put(url, **kwargs):
@@ -198,3 +204,98 @@ def test_rate_limit_propagates_untouched(spotify, monkeypatch):
     monkeypatch.setattr(playback_services, "spotify_put", limited)
     with pytest.raises(SpotifyRateLimitedError):
         playback_services.toggle_playback("token", "pause", "song-1")
+
+
+def test_play_returns_the_track_and_its_duration(spotify):
+    spotify.track["duration_ms"] = 200000
+    assert playback_services.toggle_playback("token", "play", "song-1") == {
+        "trackId": "song-1",
+        "durationMs": 200000,
+    }
+
+
+def test_play_returns_the_relinked_track_id(spotify):
+    spotify.track["uri"] = "spotify:track:relinked"
+    assert playback_services.toggle_playback("token", "play", "song-1") == {
+        "trackId": "relinked",
+        "durationMs": None,
+    }
+
+
+def test_play_reports_unknown_duration_when_the_lookup_fails(spotify):
+    spotify.track_status = 404
+    assert playback_services.toggle_playback("token", "play", "song-1") == {
+        "trackId": "song-1",
+        "durationMs": None,
+    }
+
+
+def test_pause_returns_nothing(spotify):
+    assert playback_services.toggle_playback("token", "pause", "song-1") is None
+
+
+@pytest.mark.parametrize("track_status", [200, 404])
+def test_play_starts_from_the_requested_position(spotify, track_status):
+    spotify.track_status = track_status
+    playback_services.toggle_playback("token", "play", "song-1", position_ms=42000)
+    assert spotify.puts[0][1]["json"]["position_ms"] == 42000
+
+
+def test_play_omits_position_when_starting_from_the_beginning(spotify):
+    playback_services.toggle_playback("token", "play", "song-1", position_ms=0)
+    assert "position_ms" not in spotify.puts[0][1]["json"]
+
+
+def playing(item):
+    return DummyResponse(200, {"item": item})
+
+
+def test_seek_moves_the_current_track(spotify):
+    playback_services.seek_playback("token", "song-1", 42000)
+    url, kwargs = spotify.puts[0]
+    assert url.endswith("/me/player/seek")
+    assert kwargs["params"] == {"position_ms": 42000}
+    assert kwargs["headers"] == {"Authorization": "Bearer token"}
+    assert spotify.gets[0][1]["params"] == {"market": "from_token"}
+    assert spotify.sleeps == []
+
+
+def test_seek_accepts_a_track_linked_from_the_requested_one(spotify):
+    spotify.current = [playing({"id": "other", "linked_from": {"id": "song-1"}})]
+    playback_services.seek_playback("token", "song-1", 0)
+    assert len(spotify.puts) == 1
+
+
+@pytest.mark.parametrize(
+    "current",
+    [playing({"id": "other"}), playing({"id": "other", "linked_from": None}), playing(None),
+     DummyResponse(204, bad_json=True)],
+)
+def test_seek_never_moves_a_different_track(spotify, current):
+    spotify.current = [current]
+    with pytest.raises(playback_services.PlaybackError) as excinfo:
+        playback_services.seek_playback("token", "song-1", 42000)
+    assert excinfo.value.reason == "TRACK_CHANGED"
+    assert spotify.puts == []
+
+
+def test_seek_rechecks_once_when_player_state_lags(spotify):
+    spotify.current = [playing({"id": "previous"}), playing({"id": "song-1"})]
+    playback_services.seek_playback("token", "song-1", 42000)
+    assert spotify.sleeps == [playback_services.CURRENT_TRACK_RECHECK_SECONDS]
+    assert len(spotify.puts) == 1
+
+
+def test_seek_raises_when_the_player_cannot_be_read(spotify):
+    spotify.current = [DummyResponse(500, {"error": {"message": "nope"}})]
+    with pytest.raises(playback_services.PlaybackError) as excinfo:
+        playback_services.seek_playback("token", "song-1", 42000)
+    assert excinfo.value.status == 500
+    assert spotify.puts == []
+
+
+def test_seek_raises_when_spotify_refuses(spotify):
+    spotify.put_response = DummyResponse(403, {"error": {"reason": "PREMIUM_REQUIRED"}})
+    with pytest.raises(playback_services.PlaybackError) as excinfo:
+        playback_services.seek_playback("token", "song-1", 42000)
+    assert (excinfo.value.status, excinfo.value.reason) == (403, "PREMIUM_REQUIRED")
