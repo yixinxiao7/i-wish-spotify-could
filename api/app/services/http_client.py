@@ -32,6 +32,13 @@ _session.mount("http://", _adapter)
 # the UI can report and the user can retry later.
 MAX_RETRY_AFTER_SECONDS = 60
 
+# Gateway errors Spotify can answer for a moment and then recover from. Only
+# reads retry these: repeating a write that may have been applied isn't safe.
+# The wait between attempts, Retry-After included, is kept short so that a
+# real outage still fails within a few seconds.
+TRANSIENT_STATUSES = (502, 503, 504)
+MAX_TRANSIENT_WAIT_SECONDS = 2
+
 
 class SpotifyRateLimitedError(Exception):
     '''
@@ -92,6 +99,24 @@ def _wait_for_rate_limit(retry_state):
     return wait_exponential(multiplier=1, min=1, max=30)(retry_state)
 
 
+def _is_retryable_read(response: requests.Response) -> bool:
+    return response.status_code in TRANSIENT_STATUSES or _is_rate_limited(response)
+
+
+def _wait_for_read(retry_state):
+    '''
+    Wait before retrying a GET: the rate-limit wait after a 429, a short
+    bounded backoff after a transient 5xx.
+    '''
+    response = retry_state.outcome.result()
+    if response.status_code not in TRANSIENT_STATUSES:
+        return _wait_for_rate_limit(retry_state)
+    retry_after = _parse_retry_after(response)
+    if retry_after is not None:
+        return min(retry_after, MAX_TRANSIENT_WAIT_SECONDS)
+    return wait_exponential(multiplier=0.5, max=MAX_TRANSIENT_WAIT_SECONDS)(retry_state)
+
+
 def _call(retried_fn, url: str, **kwargs) -> requests.Response:
     '''
     Run a retry-wrapped request and normalize every "still rate limited"
@@ -101,24 +126,22 @@ def _call(retried_fn, url: str, **kwargs) -> requests.Response:
     There are two such outcomes, and before this they looked completely
     different to a caller: a 429 we chose not to retry (Retry-After beyond
     the cap) came back as a plain response, while a 429 that exhausted the
-    retry budget surfaced as tenacity's opaque RetryError.
+    retry budget surfaced as tenacity's opaque RetryError. Any other response
+    that exhausts the budget (a persistent 5xx) is returned as it is.
     '''
     try:
         response = retried_fn(url, **kwargs)
     except RetryError as e:
-        last = e.last_attempt
-        if not last.failed and getattr(last.result(), "status_code", None) == 429:
-            raise SpotifyRateLimitedError(_parse_retry_after(last.result())) from None
-        raise
+        response = e.last_attempt.result()
     if response.status_code == 429:
         raise SpotifyRateLimitedError(_parse_retry_after(response))
     return response
 
 
 @retry(
-    retry=retry_if_result(_is_rate_limited),
+    retry=retry_if_result(_is_retryable_read),
     stop=stop_after_attempt(4),
-    wait=_wait_for_rate_limit,
+    wait=_wait_for_read,
     before_sleep=before_sleep_log(logger, logging.WARNING),
     reraise=True,
 )

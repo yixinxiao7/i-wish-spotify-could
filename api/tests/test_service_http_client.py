@@ -210,7 +210,7 @@ def test_over_cap_retry_after_still_lets_non_429_responses_through(monkeypatch):
 def test_other_error_statuses_are_returned_not_raised(monkeypatch):
     # Only 429 becomes a typed error; every other status stays a response so
     # each service keeps its own handling (403 -> PermissionError, etc).
-    for status in (400, 403, 404, 500, 502):
+    for status in (400, 403, 404, 500, 502, 503, 504):
         monkeypatch.setattr(http_client._session, "get", lambda *_a, s=status, **_k: DummyResponse(s))
         assert http_client.spotify_get("https://example.com").status_code == status
 
@@ -250,4 +250,75 @@ def test_spotify_put_raises_when_retry_after_is_beyond_the_cap(monkeypatch):
     )
     with pytest.raises(http_client.SpotifyRateLimitedError):
         http_client.spotify_put("https://example.com")
+    assert len(calls) == 1
+
+
+def queue_gets(monkeypatch, *responses):
+    """Serve each response once, then repeat the last; returns (calls, sleeps)."""
+    calls, sleeps, queue = [], [], list(responses)
+
+    def fake_get(*_a, **_k):
+        calls.append(1)
+        return queue.pop(0) if len(queue) > 1 else queue[0]
+
+    monkeypatch.setattr(http_client._session, "get", fake_get)
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    return calls, sleeps
+
+
+@pytest.mark.parametrize("status", [502, 503, 504])
+def test_spotify_get_retries_a_transient_server_error(monkeypatch, status):
+    calls, sleeps = queue_gets(monkeypatch, DummyResponse(status), DummyResponse(200))
+    assert http_client.spotify_get("https://example.com").status_code == 200
+    assert len(calls) == 2
+    assert sleeps == [0.5]
+
+
+@pytest.mark.parametrize("status", [404, 500])
+def test_spotify_get_does_not_retry_other_errors(monkeypatch, status):
+    calls, _ = queue_gets(monkeypatch, DummyResponse(status))
+    assert http_client.spotify_get("https://example.com").status_code == status
+    assert len(calls) == 1
+
+
+def test_spotify_get_returns_the_last_response_when_server_errors_persist(monkeypatch):
+    calls, sleeps = queue_gets(monkeypatch, DummyResponse(503))
+    assert http_client.spotify_get("https://example.com").status_code == 503
+    assert len(calls) == 4
+    assert sleeps == [0.5, 1, 2]
+
+
+def test_retry_after_on_a_server_error_is_bounded(monkeypatch):
+    calls, sleeps = queue_gets(monkeypatch, DummyResponse(503, {"Retry-After": "60"}))
+    assert http_client.spotify_get("https://example.com").status_code == 503
+    assert len(calls) == 4
+    assert sleeps == [http_client.MAX_TRANSIENT_WAIT_SECONDS] * 3
+
+
+def test_short_retry_after_on_a_server_error_is_honored(monkeypatch):
+    _, sleeps = queue_gets(monkeypatch, DummyResponse(503, {"Retry-After": "1"}), DummyResponse(200))
+    assert http_client.spotify_get("https://example.com").status_code == 200
+    assert sleeps == [1]
+
+
+@pytest.mark.parametrize("retry_after", ["1", "6493"])
+def test_server_error_then_rate_limit_raises_rate_limited(monkeypatch, retry_after):
+    queue_gets(monkeypatch, DummyResponse(503), DummyResponse(429, {"Retry-After": retry_after}))
+    with pytest.raises(http_client.SpotifyRateLimitedError):
+        http_client.spotify_get("https://example.com")
+
+
+def test_rate_limit_then_persistent_server_error_returns_the_response(monkeypatch):
+    queue_gets(monkeypatch, DummyResponse(429, {"Retry-After": "1"}), DummyResponse(503))
+    assert http_client.spotify_get("https://example.com").status_code == 503
+
+
+@pytest.mark.parametrize("method", ["post", "put", "delete"])
+def test_writes_are_not_retried_on_a_server_error(monkeypatch, method):
+    calls = []
+    monkeypatch.setattr(
+        http_client._session, method, lambda *_a, **_k: calls.append(1) or DummyResponse(503)
+    )
+    result = getattr(http_client, f"spotify_{method}")("https://example.com")
+    assert result.status_code == 503
     assert len(calls) == 1
