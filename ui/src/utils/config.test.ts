@@ -20,6 +20,7 @@ describe("config", () => {
     expect(config.POST_TOKEN_ENDPOINT).toBe("http://localhost:8000/api/oauth/");
     expect(config.GET_SONGS_ENDPOINT).toBe("http://localhost:8000/api/songs/");
     expect(config.PUT_STOP_PLAYBACK_ENDPOINT).toBe("http://localhost:8000/api/playback/stop");
+    expect(config.PUT_SEEK_PLAYBACK_ENDPOINT).toBe("http://localhost:8000/api/playback/seek");
     expect(config.SCOPES).toContain("user-library-read");
     expect(config.SCOPES).toContain("user-read-playback-state");
   });

@@ -16,6 +16,13 @@ class SongPostData(BaseModel):
 class PlaybackModel(BaseModel):
     songId: str
 
+class StartPlaybackData(PlaybackModel):
+    positionMs: int = Field(default=0, ge=0)
+
+class SeekPlaybackData(BaseModel):
+    trackId: str = Field(min_length=1)
+    positionMs: int = Field(ge=0)
+
 class PinPostData(BaseModel):
     playlistId: str = Field(min_length=1)
     pinned: bool

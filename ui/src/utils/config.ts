@@ -42,4 +42,5 @@ export const getPlaylistSongsEndpoint = (playlistId: string, excludePlaylistId?:
 };
 export const PUT_START_PLAYBACK_ENDPOINT = `${process.env.NEXT_PUBLIC_SERVER_HOST}/api/playback/start`;
 export const PUT_STOP_PLAYBACK_ENDPOINT = `${process.env.NEXT_PUBLIC_SERVER_HOST}/api/playback/stop`;
+export const PUT_SEEK_PLAYBACK_ENDPOINT = `${process.env.NEXT_PUBLIC_SERVER_HOST}/api/playback/seek`;
 export const DELETE_LOGOUT_ENDPOINT = `${process.env.NEXT_PUBLIC_SERVER_HOST}/api/oauth/logout`;

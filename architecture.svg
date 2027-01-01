@@ -131,7 +131,7 @@
   <path d="M512,493 Q518,490 524,493" stroke="#1db954" stroke-width="1.5" fill="none"/>
   <text x="538" y="483" font-size="12" font-weight="700" fill="#1db954">Spotify API</text>
   <text x="538" y="496" font-size="9" fill="#4ade80">OAuth 2.0 · Liked Songs</text>
-  <text x="510" y="512" font-size="8.5" fill="#166534">Playlists · Playback · Top Tracks · User Profile</text>
+  <text x="510" y="512" font-size="8.5" fill="#166534">Playlists · Playback+Seek · Top Tracks · Profile</text>
   <text x="510" y="524" font-size="8.5" fill="#166534">Retry on 429 · Token refresh (–60s)</text>
 
   <!-- ─── UPTIMEROBOT (right) ─── -->
